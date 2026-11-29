@@ -48,9 +48,28 @@ function gaClientId() {
   return id;
 }
 
+// Número de sesión (uno por cada vez que se abre la app): Analytics lo necesita
+// para contar usuarios activos y mostrar los eventos en "Tiempo real".
+function gaSessionId() {
+  try {
+    let id = sessionStorage.getItem('ga_session_lobito');
+    if (!id) { id = String(Math.floor(Date.now() / 1000)); sessionStorage.setItem('ga_session_lobito', id); }
+    return id;
+  } catch(e) { return String(Math.floor(Date.now() / 1000)); }
+}
+
+// ¿Se abrió desde el ícono de inicio (app instalada) o desde el navegador?
+function gaInstalada() {
+  try {
+    return (window.matchMedia && matchMedia('(display-mode: standalone)').matches)
+      || window.navigator.standalone === true ? 'si' : 'no';
+  } catch(e) { return 'no'; }
+}
+
 function gaEnqueue(eventName, params) {
   const queue = JSON.parse(localStorage.getItem(GA_QUEUE_KEY) || '[]');
-  queue.push({ name: eventName, params: Object.assign({ timestamp_micros: Date.now() * 1000 }, params) });
+  queue.push({ name: eventName, timestamp_micros: Date.now() * 1000,
+    params: Object.assign({ session_id: gaSessionId(), engagement_time_msec: 100, instalada: gaInstalada() }, params) });
   localStorage.setItem(GA_QUEUE_KEY, JSON.stringify(queue));
 }
 
@@ -352,6 +371,38 @@ table.grid td.pc { padding:2px 2px; }
 .pc-in { align-items:stretch; }
 input.sci { width:100%; height:40px; font-size:24px; border-radius:7px; box-sizing:border-box; }
 button.chk { width:100%; }
+/* ── ANOTAR CON VOZ ── */
+#voz-bar { text-align:right; margin:0 0 6px; }
+#voz-toggle {
+  background:#0d3318; color:#ffd700; border:1px solid #ffd700; border-radius:14px;
+  padding:5px 12px; font-size:12px; font-weight:bold; touch-action:manipulation;
+}
+#voz-toggle.off { color:#8aa88a; border-color:#5f8f6a; }
+#modal-voz {
+  display:none; position:fixed; inset:0; z-index:1200;
+  background:rgba(0,0,0,0.85); justify-content:center; align-items:center; padding:20px;
+}
+#modal-voz.open { display:flex; }
+.voz-box {
+  background:#0d3318; border:2px solid #ffd700; border-radius:14px;
+  padding:18px 16px; max-width:360px; width:100%; text-align:center;
+}
+.voz-hole  { color:#ffd700; font-size:20px; font-weight:bold; }
+.voz-names { color:#a8d8a8; font-size:14px; margin:4px 0 12px; }
+.voz-mic {
+  width:96px; height:96px; border-radius:50%; border:3px solid #ffd700;
+  background:#1a472a; font-size:44px; touch-action:manipulation;
+}
+.voz-mic.on { background:#b8860b; animation:vozPulse 1s infinite; }
+@keyframes vozPulse { 0%,100% { box-shadow:0 0 0 0 rgba(255,215,0,.6); } 50% { box-shadow:0 0 0 14px rgba(255,215,0,0); } }
+.voz-msg   { color:#e8ffe8; font-size:14px; margin-top:12px; min-height:20px; }
+.voz-heard { color:#ffd700; font-size:28px; font-weight:bold; margin-top:6px; min-height:36px; letter-spacing:1px; }
+.voz-btns  { display:flex; gap:8px; margin-top:14px; }
+.voz-btns button {
+  flex:1; padding:11px 6px; border-radius:8px; border:none; font-size:15px; font-weight:bold;
+  background:#2d6a2d; color:#fff; touch-action:manipulation;
+}
+
 </style>
 </head>
 <body>
@@ -440,6 +491,9 @@ button.chk { width:100%; }
 <div id="game">
   <p id="game-title">🐺 El Lobito</p>
   <p class="grid-hint">Score + ✓ para marcar equipo en cada hoyo</p>
+  <div id="voz-bar" style="display:none">
+    <button id="voz-toggle" onclick="toggleVoz()">🎤 Anotar con voz: SÍ</button>
+  </div>
   <div class="grid-wrap">
     <table class="grid" id="grid-tbl"></table>
   </div>
@@ -470,6 +524,21 @@ button.chk { width:100%; }
   </div>
   <button class="btn-volver"    onclick="showGame()">&#9664; &nbsp;Volver a la tarjeta</button>
   <button class="btn-nueva-res" onclick="newGame()">&#x21A9; &nbsp;Nueva Partida</button>
+</div>
+
+<!-- ── MODAL ANOTAR CON VOZ ── -->
+<div id="modal-voz">
+  <div class="voz-box">
+    <div class="voz-hole" id="voz-hole"></div>
+    <div class="voz-names" id="voz-names"></div>
+    <button class="voz-mic" id="voz-mic" onclick="vozStart()">🎤</button>
+    <div class="voz-msg" id="voz-msg"></div>
+    <div class="voz-heard" id="voz-heard"></div>
+    <div class="voz-btns">
+      <button onclick="vozTeclado()">⌨️ Escribir</button>
+      <button onclick="vozCerrar()">✕ Cerrar</button>
+    </div>
+  </div>
 </div>
 
 <!-- ── REGLAS MODAL ── -->
@@ -543,7 +612,7 @@ button.chk { width:100%; }
 </div>
 
 <script>
-const VERSION = "20261114-001";
+const VERSION = "20261129-001";
 // Actualiza manifest href con la versión para forzar reload de iconos al bumpar VERSION
 document.getElementById('manifest-link').href = 'manifest.json?v=' + VERSION;
 
@@ -1077,6 +1146,7 @@ function guardarNuevaCancha() {
   loadState();
   updatePrevBtn();
   setupStorageSafety();
+  setTimeout(updateVozBar, 0);   // después de que se lea todo el código de la voz
 })();
 
 // ── Protección del guardado (sobre todo iPhone) ─────────────────────────────
@@ -1299,6 +1369,7 @@ function startGame() {
   if (!isResuming) {
     backupCurrent();   // partida nueva: la que estaba guardada pasa a "anterior"
     _gameId = newGameId();
+    gaPartida(name);
     scores = Array.from({length:18}, () => Array(5).fill(''));
     teams  = Array.from({length:18}, () => Array(5).fill(false));
     precioUnidad = 0;
@@ -1346,7 +1417,7 @@ function buildGrid() {
         `<td class="pc"><div class="pc-in">` +
         `<input class="sci" type="text" inputmode="numeric" id="si_${h}_${p}"` +
         ` value="${escHtml(scores[h][p])}" style="background:${bg}"` +
-        ` onchange="onScore(${h},${p},this.value)">` +
+        ` onchange="onScore(${h},${p},this.value)" onfocus="vozOnFocus(this,${h},${p})">` +
         `<button class="chk ${on?'on':'off'}" id="cb_${h}_${p}"` +
         ` onclick="toggleTeam(${h},${p})">${on?'✓':''}</button>` +
         `</div></td>`;
@@ -1604,11 +1675,18 @@ function recalcAll() {
     el.className   = v>0?'cv-pos':v<0?'cv-neg':'';
   }
 
-  // ── Línea dorada en la tarjeta: acumulado hasta el último hoyo con resultado ──
-  let lastH = -1;
-  for (let h = 0; h < 18; h++) if (lobHole[h][0] !== null) lastH = h;
+  // ── Línea dorada en la tarjeta: acumulado hasta el último hoyo jugado ──
+  // Salida por el 10: el 18 ya tiene resultado y el 9 todavía no. Los hoyos se
+  // recorren en el orden en que se juegan (10 → 18 y después 1 → 9), así la línea
+  // va bajando por la ida. Los puntos de cada hoyo no cambian: solo dónde se ve.
+  const por10 = lobHole[17][0] !== null && lobHole[8][0] === null;
+  const orden = [];
+  for (let k = 0; k < 18; k++) orden.push(por10 ? (k + 9) % 18 : k);
+  let lastPos = -1;
+  orden.forEach((h, k) => { if (lobHole[h][0] !== null) lastPos = k; });
+  const lastH = lastPos >= 0 ? orden[lastPos] : -1;
   const accLast = [0,0,0,0,0];
-  for (let h = 0; h <= lastH; h++) for (let p = 0; p < 5; p++) accLast[p] += lobHole[h][p] || 0;
+  for (let k = 0; k <= lastPos; k++) for (let p = 0; p < 5; p++) accLast[p] += lobHole[orden[k]][p] || 0;
   for (let h = 0; h < 18; h++) {
     const tr = document.getElementById(`gacc_${h}`);
     if (!tr) continue;
@@ -1632,6 +1710,195 @@ function recalcAll() {
     if (et) et.textContent = suasaHoles[p] > 0 ? stblTots[p]  : '—';
     if (ea) ea.textContent = suasaHoles[p] > 0 ? aagTots[p]   : '—';
   }
+}
+
+// Al tocar una casilla de un hoyo que está vacío se abre el micrófono. Se dicen
+// los scores ("4 6 3") y se cargan desde esa casilla hacia la derecha.
+// No aparece si el teléfono no tiene reconocimiento de voz (iPhone desde el
+// ícono de inicio), si no hay internet o si se apagó con el botón "Anotar con voz".
+const VOZ_KEY = 'lobito_voz_off';
+const VozSR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const _voz = { rec: null, h: 0, j: 0, skipFocus: false, offSesion: false, closeTimer: null };
+
+function vozApagada() {
+  try { return localStorage.getItem(VOZ_KEY) === '1'; } catch(e) { return false; }
+}
+
+function updateVozBar() {
+  const bar = document.getElementById('voz-bar'), btn = document.getElementById('voz-toggle');
+  if (!bar || !btn) return;
+  bar.style.display = VozSR ? '' : 'none';
+  const off = vozApagada();
+  btn.textContent = off ? '🎤 Anotar con voz: NO' : '🎤 Anotar con voz: SÍ';
+  btn.className = off ? 'off' : '';
+}
+
+function toggleVoz() {
+  try { localStorage.setItem(VOZ_KEY, vozApagada() ? '0' : '1'); } catch(e) {}
+  _voz.offSesion = false;
+  updateVozBar();
+}
+
+function holeVacio(h) {
+  return scores[h].every(v => String(v || '').trim() === '');
+}
+
+function vozOnFocus(el, h, j) {
+  if (_voz.skipFocus) { _voz.skipFocus = false; return; }
+  if (!VozSR || vozApagada() || _voz.offSesion) return;
+  if (navigator.onLine === false) return;          // sin señal: teclado
+  if (!holeVacio(h)) return;                        // corrigiendo un hoyo ya cargado: teclado
+  _voz.h = h; _voz.j = j;
+  el.blur();
+  document.getElementById('voz-hole').textContent = `Hoyo ${h + 1}`;
+  document.getElementById('voz-names').textContent = playerNames.slice(j).join('  ·  ');
+  document.getElementById('voz-heard').textContent = '';
+  document.getElementById('modal-voz').classList.add('open');
+  vozStart();
+}
+
+function vozMsg(t) { document.getElementById('voz-msg').textContent = t; }
+function vozMicOn(on) { document.getElementById('voz-mic').classList.toggle('on', on); }
+
+function vozStart() {
+  clearTimeout(_voz.closeTimer);
+  try { if (_voz.rec) _voz.rec.abort(); } catch(e) {}
+  let rec;
+  try { rec = new VozSR(); } catch(e) { vozMsg('Este teléfono no permite usar la voz.'); return; }
+  _voz.rec = rec;
+  rec.lang = 'es-AR';
+  rec.interimResults = true;
+  rec.maxAlternatives = 5;
+  rec.continuous = false;
+  let terminado = false;
+  const interinos = [];   // lo que se fue mostrando mientras se hablaba
+  rec.onresult = ev => {
+    if (_voz.rec !== rec) return;
+    const res = ev.results[ev.results.length - 1];
+    const alts = [];
+    for (let i = 0; i < res.length; i++) alts.push(res[i].transcript);
+    document.getElementById('voz-heard').textContent = alts[0] || '';
+    if (res.isFinal) { terminado = true; vozProcesar(alts, interinos); }
+    else alts.forEach(a => { if (a && !interinos.includes(a)) interinos.push(a); });
+  };
+  rec.onerror = ev => {
+    if (_voz.rec !== rec) return;
+    terminado = true; vozMicOn(false);
+    const e = ev.error;
+    if (e === 'aborted') return;
+    if (e === 'not-allowed' || e === 'service-not-allowed') {
+      _voz.offSesion = true;
+      vozMsg('El teléfono no dejó usar el micrófono. Anotá con el teclado.');
+    } else if (e === 'network') {
+      vozMsg('Sin señal: anotá con el teclado.');
+    } else if (e === 'no-speech') {
+      vozMsg('No escuché nada. Tocá 🎤 para repetir.');
+    } else {
+      vozMsg('No se pudo usar la voz. Tocá 🎤 o anotá con el teclado.');
+    }
+  };
+  rec.onend = () => {
+    if (_voz.rec !== rec) return;
+    vozMicOn(false);
+    if (!terminado) vozMsg('No escuché nada. Tocá 🎤 para repetir.');
+  };
+  try {
+    rec.start();
+    vozMicOn(true);
+    vozMsg('Escuchando… decí los scores');
+  } catch(e) {
+    vozMicOn(false);
+    vozMsg('Tocá 🎤 para hablar.');
+  }
+}
+
+// Convierte lo que se dijo en una lista de scores ('1'..'15' o 'X').
+// n = cuántas casillas hay para llenar: si el teléfono junta los números
+// ("463"), se separan de forma que alcancen justo para esas casillas.
+function vozParse(texto, n) {
+  const W = { cero:'0', sero:'0', zero:'0', xero:'0', cerro:'0', o:'0', oh:'0', un:'1', uno:'1', una:'1', dos:'2', tres:'3', cuatro:'4', cinco:'5',
+    seis:'6', siete:'7', ocho:'8', nueve:'9', diez:'10', once:'11', doce:'12', trece:'13',
+    catorce:'14', quince:'15', x:'X', equis:'X', ekis:'X', equi:'X', equix:'X', kis:'X', por:'X', ex:'X', eks:'X', equiz:'X', ekiz:'X', esquis:'X', quis:'X', kiss:'X', cruz:'X', paso:'X', pase:'X', levanto:'X', levante:'X', levantado:'X', levantada:'X' };
+  const t = String(texto || '').toLowerCase().replace(/[×✕✖*]/g, ' x ').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
+  // "XX", "x4x" → se separan las X pegadas entre sí o a números
+  const toks = t.replace(/[,.;:\-\/·]+/g, ' ').split(/\s+/).filter(Boolean)
+    .flatMap(tk => /^[x\d]+$/.test(tk) && tk.includes('x') ? tk.match(/x|\d+/g) : [tk]);
+  // Cada token da una o varias formas de leerse (la primera es la preferida)
+  const seg = s => {
+    if (s === '') return [[]];
+    const out = [];
+    if (s.length >= 2) {
+      const two = parseInt(s.slice(0, 2), 10);
+      if (s[0] === '1' && two >= 10 && two <= 15) seg(s.slice(2)).forEach(r => out.push([s.slice(0, 2), ...r]));
+    }
+    seg(s.slice(1)).forEach(r => out.push([s[0], ...r]));
+    return out;
+  };
+  const opciones = [];
+  toks.forEach(tok => {
+    if (W[tok]) opciones.push([[W[tok]]]);
+    else if (/^\d+$/.test(tok) && tok.length <= 8) opciones.push(seg(tok).slice(0, 40));
+  });
+  const fix = arr => arr.map(v => (v === '0' ? 'X' : v));
+  // Buscar una combinación que dé justo n números
+  let found = null;
+  const buscar = (i, acc) => {
+    if (found) return;
+    if (acc.length > n) return;
+    if (i === opciones.length) { if (acc.length === n) found = acc; return; }
+    for (const o of opciones[i]) { buscar(i + 1, acc.concat(o)); if (found) return; }
+  };
+  if (n > 0) buscar(0, []);
+  if (found) return fix(found);
+  return fix(opciones.flatMap(o => o[0]));
+}
+
+function vozProcesar(alts, interinos) {
+  const n = 5 - _voz.j;
+  // El teléfono a veces "corrige" el texto final y se come el cero o la X
+  // ("2 0 3 4" en pantalla → final "2 3 4"). Si ninguna versión final da justo
+  // n scores, se usa lo último que se mostró mientras se hablaba.
+  const inter = (interinos || []).slice().reverse();
+  let nums = null;
+  for (const a of alts.concat(inter)) { const r = vozParse(a, n); if (r.length === n) { nums = r; break; } }
+  if (!nums) {
+    // Ninguna da justo n: usar la que trae más scores (final o intermedia)
+    let best = [];
+    for (const a of alts.concat(inter)) { const r = vozParse(a, n); if (r.length > best.length) best = r; }
+    if (best.length) nums = best.slice(0, n);
+  }
+  if (!nums || !nums.length) {
+    vozMsg(`No entendí «${alts[0] || ''}». Tocá 🎤 para repetir.`);
+    return;
+  }
+  nums.forEach((v, i) => onScore(_voz.h, _voz.j + i, v));
+  document.getElementById('voz-heard').textContent = nums.join(' · ');
+  // Se muestra lo que entendió el teléfono, para ver cómo escribe la X
+  const oido = `(oí: «${alts[0] || ''}»)`;
+  vozMsg((nums.length < n ? 'Cargado. Faltan scores: completalos con el teclado. ' : '✓ Cargado ') + oido);
+  const h = _voz.h, faltan = nums.length < n, sig = _voz.j + nums.length;
+  _voz.closeTimer = setTimeout(() => {
+    vozCerrar();
+    if (faltan) {
+      const el = document.getElementById(`si_${h}_${sig}`);
+      if (el) { _voz.skipFocus = true; el.focus(); }
+    }
+  }, faltan ? 3000 : 1800);
+}
+
+function vozCerrar() {
+  clearTimeout(_voz.closeTimer);
+  const rec = _voz.rec; _voz.rec = null;
+  try { if (rec) rec.abort(); } catch(e) {}
+  vozMicOn(false);
+  document.getElementById('modal-voz').classList.remove('open');
+}
+
+function vozTeclado() {
+  vozCerrar();
+  const el = document.getElementById(`si_${_voz.h}_${_voz.j}`);
+  if (el) { _voz.skipFocus = true; el.focus(); }
 }
 
 function limpiar() {
@@ -1797,6 +2064,16 @@ document.getElementById('modal-input').addEventListener('keydown', e => { if (e.
 
 function openRules()  { document.getElementById('rules-modal').classList.add('open'); window.scrollTo(0,0); }
 function closeRules() { document.getElementById('rules-modal').classList.remove('open'); }
+
+// Estadística: aviso de partida nueva (cancha). No manda iniciales ni HCP.
+// Sin señal queda en cola y sale cuando vuelve.
+function gaPartida(cancha) {
+  try {
+    gaEnqueue('partida_inicio', { app: 'ElLobito', cancha: String(cancha).slice(0, 100),
+      modalidad: 'El Lobito', hcp_modo: 'HCP 85%', jugadores: 5 });
+    gaFlush();
+  } catch(e) {}
+}
 
 function showGame() {
   document.getElementById('results').style.display = 'none';
